@@ -306,7 +306,7 @@ def icetex_etl_pipeline() -> None:
     # ── Task 4: Load to PostgreSQL star schema ────────────────────────────────
 
     @task(task_id="load_to_postgres")
-    def load_to_postgres(validated_parquet: str) -> None:
+    def load_to_postgres(validated_parquet: str) -> str:
         """Loads the validated Parquet into the ``icetex_ods_dw`` star schema.
 
         Dimensions are loaded with ``INSERT … ON CONFLICT DO NOTHING``
@@ -344,16 +344,61 @@ def icetex_etl_pipeline() -> None:
                 db_uri=db_uri,
             )
             log.info("Task 4 | Load complete. Star schema updated.")
+            return db_uri
 
         except Exception as exc:
             raise AirflowFailException(
                 f"Task 4 failed — PostgreSQL load error: {exc}"
             ) from exc
 
+    # ── Task 5: Refresh materialized view ────────────────────────────────────
+
+    @task(task_id="refresh_datamart")
+    def refresh_datamart(db_uri: str) -> None:
+        """Refreshes the analytical materialized view after each successful load.
+
+        Ejecuta REFRESH CONCURRENTLY para no bloquear lecturas del dashboard
+        Power BI mientras la vista se actualiza con los datos del ciclo actual.
+
+        Args:
+            db_uri: Connection URI passed from Task 4 via XCom.
+
+        Raises:
+            AirflowFailException: If the REFRESH statement fails.
+        """
+        from sqlalchemy import create_engine, text
+
+        if not db_uri:
+            raise AirflowFailException(
+                "Task 5 failed — db_uri XCom value is empty."
+            )
+
+        log.info("Task 5 | Refreshing mv_impacto_macro_desplazamiento...")
+
+        try:
+            engine = create_engine(db_uri)
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "REFRESH MATERIALIZED VIEW CONCURRENTLY "
+                    "mv_impacto_macro_desplazamiento"
+                ))
+            engine.dispose()
+            log.info("Task 5 | Materialized view refreshed. Dashboard data is current.")
+
+        except Exception as exc:
+            raise AirflowFailException(
+                f"Task 5 failed — materialized view refresh error: {exc}"
+            ) from exc
+
     # ── Wire the task graph ───────────────────────────────────────────────────
     # Tasks 1a and 1b run in parallel (no dependency between them).
     # Task 2 fans in: it receives both XCom outputs as named arguments.
-    # Tasks 3 and 4 run sequentially after Task 2.
+    # Tasks 3, 4 and 5 run sequentially after Task 2.
+    #
+    # Topology:
+    #   extract_icetex_csv ─┐
+    #                        ├─► transform_and_merge ─► run_quality_checks ─► load_to_postgres ─► refresh_datamart
+    #   extract_macro_api  ─┘
 
     icetex_path: str = extract_icetex_csv()
     macro_path: str = extract_macro_api()
@@ -365,7 +410,9 @@ def icetex_etl_pipeline() -> None:
 
     validated_path: str = run_quality_checks(merged_parquet=merged_path)
 
-    load_to_postgres(validated_parquet=validated_path)
+    loaded_uri: str = load_to_postgres(validated_parquet=validated_path)
+
+    refresh_datamart(db_uri=loaded_uri)
 
 
 # ─── Register the DAG with Airflow ───────────────────────────────────────────

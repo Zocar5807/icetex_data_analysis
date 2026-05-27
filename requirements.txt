@@ -27,3 +27,17 @@ great-expectations>=0.18.19,<1.0
 # rapidfuzz is the modern, C-extension-backed replacement for thefuzz.
 # It is used directly in transform_and_merge.py via `from rapidfuzz import fuzz, process`.
 rapidfuzz>=3.9.3
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FINAL DELIVERY — Kafka Streaming Component
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Kafka client para producer y consumer
+# Documentación: https://kafka-python.readthedocs.io/
+kafka-python>=2.0.2
+
+# Colores en terminal para el consumer (output bonito)
+colorama>=0.4.6
+
+# Para manejo de señales y shutdown graceful (ya incluido en stdlib, pero documentado)
+# No requiere paquete adicional — usa signal, atexit de Python stdlib
